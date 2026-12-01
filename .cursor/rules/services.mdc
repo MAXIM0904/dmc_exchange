@@ -1,0 +1,22 @@
+---
+description: Роль домена — сценарии в services, без кодов HTTP в новом коде
+globs: services/**/*.py
+alwaysApply: false
+---
+
+# Роль домена
+
+Функция сервиса принимает `AsyncSession` и возвращает модель или доменное исключение. `await db.commit()` остаётся в роутере. Перед ограничением уникальности — `flush_or_duplicate`.
+
+Новый код кидает доменные исключения, не `HTTPException`:
+
+- нет активного пользователя Битрикс — `PermissionError`;
+- дубль логина или имени — `DuplicateRecordError` из `dmc_exchange.db`;
+- файл больше лимита — `FileTooLarge`;
+- ошибка вебхука — `BitrixError` без текста вебхука в сообщении.
+
+`HTTPException` уже есть в `folder_tree`. В новые функции его не копировать.
+
+Файлы: в хранилище ключ — uuid, пользователю — `basename_only`. Если запись в БД не удалась, вызвать `delete_object`. Лимит размера брать из `settings.max_file_size_bytes`. Каталог — `settings.files_dir`, не хардкод пути.
+
+Журнал: сервис не собирает IP. Роутер передаёт `request` в `write_activity`.

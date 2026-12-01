@@ -1,0 +1,18 @@
+---
+description: Ядро сервиса обмена — слои, язык ответов, секреты и когда звать роль
+alwaysApply: true
+---
+
+# Сервис обмена
+
+Корень репозитория — пакет `dmc_exchange`. Импорты только `from dmc_exchange...`. API висит на `/exchange/api/v1`, проверка живости — `GET /exchange/health`.
+
+Слои не смешивать: `api/v1` — HTTP, `api/v1/schema` — Pydantic, `services` — сценарии, `db/db_models` — таблицы, `db/migrations` — Alembic, `core` — настройки, JWT и зависимости FastAPI.
+
+- `summary`, `tags` и `Field(description=...)` — по-русски. `detail` у `HTTPException` — короткий английский, как в коде: `Unauthorized`, `Forbidden`, `Not found`.
+- Секреты только из `.env` через `settings`. Не коммитить `.env`, не писать в логи пароль, access, refresh и `BITRIX_WEBHOOK`.
+- Новые переменные с префиксом `EXCHANGE_`, кроме уже существующего `BITRIX_WEBHOOK`. Каждую добавить в `.env.example`.
+- Права только три: `perm_files_upload`, `perm_news_publish`, `perm_users_manage`. Чтение папок, файлов и новостей — любой вошедший. Запись — `require_perm`.
+- Не добавлять эндпоинт, поле или код ошибки, которых нет в задаче. Смена контракта в том же изменении обновляет `openapi.yaml` и `FRONTEND_PROMPT.md`.
+
+Роль по задаче: API — `/api-engineer`, сценарии — `/domain-services`, таблицы и миграции — `/data`, вход и права — `/auth`, спецификация — `/contract`. После содержательного изменения — `/reviewer`.

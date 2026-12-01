@@ -1,0 +1,14 @@
+fastapi==0.141.1
+uvicorn[standard]==0.52.1
+SQLAlchemy==2.0.51
+alembic==1.18.5
+python-dotenv==1.2.2
+python-jose==3.5.0
+passlib==1.7.4
+bcrypt==4.0.1
+python-multipart==0.0.32
+pydantic==2.13.4
+pydantic-settings==2.14.2
+asyncpg==0.31.0
+psycopg2-binary==2.9.10
+httpx==0.28.1

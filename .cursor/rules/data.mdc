@@ -1,0 +1,15 @@
+---
+description: Роль данных — модели SQLAlchemy и ревизии Alembic
+globs: db/**/*.py
+alwaysApply: false
+---
+
+# Роль данных
+
+Модели живут в `db/db_models/exchange.py`, стиль SQLAlchemy 2: `Mapped[...]` и `mapped_column`. Новую таблицу добавлять в тот же модуль и экспортировать из `db/db_models/__init__.py`, если оттуда уже реэкспортируют сущности.
+
+- Имена папок и файлов уникальны среди соседей. Корень (`parent_id` / `folder_id` IS NULL) — отдельный partial unique index, как `uq_folders_root_name`.
+- `ondelete`: папка с детьми и файлами — `RESTRICT`; refresh и журнал пользователя — как у соседних FK (`CASCADE` / `SET NULL`), не ослаблять без задачи.
+- Применённую ревизию не переписывать. Новая — файл в `db/migrations/versions/`, id `00N_slug`, `down_revision` на текущую голову, рабочие `upgrade` и `downgrade`.
+- Движок приложения async (`asyncpg`). Alembic ходит синхронно: URL через `database_url(async_driver=False)`.
+- Ограничение БД ловит `flush_or_duplicate` и становится `DuplicateRecordError`. Не глотать `IntegrityError` в роутере.

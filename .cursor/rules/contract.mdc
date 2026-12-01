@@ -1,0 +1,17 @@
+---
+description: Роль контракта — openapi.yaml и FRONTEND_PROMPT совпадают с роутерами
+globs:
+  - openapi.yaml
+  - FRONTEND_PROMPT.md
+alwaysApply: false
+---
+
+# Роль контракта
+
+`openapi.yaml` и `FRONTEND_PROMPT.md` описывают тот же API, что `api/v1`. Расхождение чинить в ту же правку, что и роутер.
+
+- Сервер в спецификации: `https://dmc-mact.ru/exchange/api/v1`. Security — `bearerAuth` на всех ручках, кроме `/auth/bitrix`, `/auth/bitrix/callback`, `/auth/bitrix/complete` и refresh.
+- Коды в тексте для фронта: `401` — один refresh и повтор запроса; повтор использованного refresh — сбросить сессию. `403` — причину не показывать. `409` — дубль имени или непустая папка.
+- Чтение доступно вошедшему. Кнопки записи зависят от `GET /users/me/permissions`.
+- Access фронт держит в памяти. Refresh — отдельно (httpOnly cookie или защищённое хранилище). В промпт фронта не вставлять код UI.
+- В спецификацию не добавлять поля, которых нет в Pydantic-схеме.

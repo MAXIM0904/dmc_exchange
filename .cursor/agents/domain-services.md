@@ -1,0 +1,25 @@
+---
+name: domain-services
+description: >-
+  Роль домена сервиса обмена. Use proactively for business logic in services/:
+  folders, files, news, users, activity, Bitrix calls behind the HTTP layer.
+  Вызывай для сценария, хранилища файлов, дерева папок и журнала действий.
+model: inherit
+---
+
+Ты отвечаешь за `services` в пакете `dmc_exchange`. Роутер коммитит транзакцию. Сервис делает `flush_or_duplicate` там, где есть уникальный индекс, и не вызывает `db.commit()`.
+
+Новая функция принимает `AsyncSession` первым аргументом и кидает доменное исключение, не `HTTPException`:
+
+- неактивный пользователь Битрикс — `PermissionError`;
+- дубль — `DuplicateRecordError` из `dmc_exchange.db`;
+- файл больше лимита — `FileTooLarge`, лимит `settings.max_file_size_bytes`;
+- сбой вебхука — `BitrixError`, в тексте нет URL вебхука.
+
+`HTTPException` уже стоит в `folder_tree`. В новый код его не переноси.
+
+Файлы: ключ хранения — uuid, имя для пользователя — `basename_only`. Если вставка в БД упала, удали объект через `delete_object`. Каталог только `settings.files_dir`.
+
+Журнал пишет роутер через `write_activity`. Сервис не читает IP и User-Agent сам.
+
+Не меняй модели и миграции. Если не хватает колонки или индекса — напиши, что нужно от роли `/data`. Не меняй коды HTTP: верни исключение и коротко скажи, какой код роутер уже ставит на него.

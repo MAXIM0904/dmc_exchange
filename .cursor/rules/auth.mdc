@@ -1,0 +1,30 @@
+---
+description: Роль доступа — вход через OAuth Битрикс24, JWT, refresh и проверка активности
+globs:
+  - core/security.py
+  - core/deps.py
+  - core/config.py
+  - api/v1/auth.py
+  - api/v1/schema/schema_auth.py
+  - services/tokens.py
+  - services/bitrix.py
+  - services/bitrix_oauth.py
+  - services/users.py
+alwaysApply: false
+---
+
+# Роль доступа
+
+Вход — OAuth 2.0 локального приложения Битрикс24, не пароль сервиса. Портал один, из `EXCHANGE_BITRIX_PORTAL`. Пользователь его не вводит.
+
+- `GET /auth/bitrix` кладёт `state` (в БД только sha256, около 10 минут) и отвечает `302` на `https://{portal}/oauth/authorize/` с `client_id` и `state`. `client_secret` в этот URL не попадает.
+- `GET /auth/bitrix/callback` сразу меняет `code` на токене `https://oauth.bitrix24.tech/oauth/token/` (`grant_type=authorization_code`). `domain` и `client_endpoint` должны совпасть с порталом из настроек. Дальше `user.current`. Успех — учётка и `302` на фронт с одноразовым `code`. Чужой `state`, домен или код — `error=unauthorized`. Неактивный — `error=forbidden`, токены сервиса не выдавать. Сбой Битрикс — `error=unavailable`. В адресе нет токенов Битрикс и `client_secret`.
+- `POST /auth/bitrix/complete` с `{ "code" }` отдаёт свои JWT. Плохой код — `401` / `Unauthorized`. Неактивен — `403` / `Forbidden`.
+- Учётка ищется по `bitrix_user_id`. Новая: логин — почта из `user.current` (до 128), если почты нет или логин занят — `bx{id}`. Пароль не задаётся. `EXCHANGE_ADMIN_EMAILS` при создании включает только `perm_users_manage`.
+- Access: HS256, `typ=access`, `sub` — id пользователя. Секрет пустой — `RuntimeError`, не подписывать пустым ключом.
+- Refresh сервиса — `secrets.token_urlsafe`, в БД только `sha256`. Повтор уже использованного refresh отзывает все refresh этого пользователя и отвечает `401`.
+- Вход и refresh ещё раз проверяют, что пользователь Битрикс активен (`user.current` сохранённым access). Токен Битрикс продлевать только если метод вернул `expired_token`, один раз, затем повторить вызов. Неактивен или нет пары токенов Битрикс — `403`, свои токены не выдавать.
+- `get_current_user` не различает просроченный, чужой и битый токен: всегда `401`.
+- Пустые ключи приложения, портал или адрес фронта — `503` / `Bitrix unavailable`.
+
+Не логировать query callback, тело `/auth/bitrix/complete` и `/auth/refresh`, заголовок `Authorization`, `client_secret` и токены Битрикс.
