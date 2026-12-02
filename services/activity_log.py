@@ -1,14 +1,13 @@
 from datetime import datetime
 
-from fastapi import Request
+from fastapi import Depends, Request
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
+from db.db import Db, get_db
 from db.db_models import ActivityLog, User
 
 
 async def write_activity(
-    db: AsyncSession,
+    db: Db,
     *,
     user: User | None,
     action: str,
@@ -39,7 +38,7 @@ async def write_activity(
 
 
 async def list_activity(
-    db: AsyncSession,
+    db: Db,
     *,
     user_id: int | None = None,
     action: str | None = None,
@@ -56,3 +55,11 @@ async def list_activity(
     if to_ts is not None:
         q = q.where(ActivityLog.created_at <= to_ts)
     return list((await db.execute(q)).scalars().all())
+
+
+class Activity:
+    def __init__(self, db: Db = Depends(get_db)):
+        self.db = db
+
+    async def list_rows(self, **kwargs) -> list[ActivityLog]:
+        return await list_activity(self.db, **kwargs)

@@ -12,4 +12,4 @@ alwaysApply: false
 - `ondelete`: папка с детьми и файлами — `RESTRICT`; refresh и журнал пользователя — как у соседних FK (`CASCADE` / `SET NULL`), не ослаблять без задачи.
 - Применённую ревизию не переписывать. Новая — файл в `db/migrations/versions/`, id `00N_slug`, `down_revision` на текущую голову, рабочие `upgrade` и `downgrade`.
 - Движок приложения async (`asyncpg`). Alembic ходит синхронно: URL через `database_url(async_driver=False)`.
-- Ограничение БД ловит `flush_or_duplicate` и становится `DuplicateRecordError`. Не глотать `IntegrityError` в роутере.
+- Ограничение БД ловит `Db.flush_or_duplicate` и становится `DuplicateRecordError`. Не глотать `IntegrityError` в сервисе. Ручка к сессии не обращается.

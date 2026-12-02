@@ -1,0 +1,67 @@
+services:
+  postgres_exchange:
+    image: postgres:13
+    container_name: postgres_exchange
+    environment:
+      POSTGRES_USER: ${EXCHANGE_POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${EXCHANGE_POSTGRES_PASSWORD}
+      POSTGRES_DB: ${EXCHANGE_POSTGRES_DB:-dmc_exchange}
+    volumes:
+      - exchange_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${EXCHANGE_POSTGRES_USER:-postgres} -d ${EXCHANGE_POSTGRES_DB:-dmc_exchange}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+    networks:
+      - backend
+
+  dmc_exchange:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: dmc_exchange
+    container_name: dmc_exchange
+    env_file:
+      - .env
+    environment:
+      EXCHANGE_POSTGRES_HOST: postgres_exchange
+      EXCHANGE_POSTGRES_PORT: 5432
+      EXCHANGE_FILES_DIR: /data/files
+    volumes:
+      - exchange_files:/data/files
+    command: >
+      sh -c "alembic upgrade head &&
+      uvicorn main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=*"
+    depends_on:
+      postgres_exchange:
+        condition: service_healthy
+    expose:
+      - "8000"
+    restart: unless-stopped
+    networks:
+      - backend
+
+  nginx:
+    build:
+      context: ./nginx
+      dockerfile: Dockerfile
+    image: dmc_exchange_nginx
+    container_name: dmc_exchange_nginx
+    ports:
+      - "443:443"
+    volumes:
+      - ./nginx/certs:/etc/nginx/certs:ro
+    depends_on:
+      - dmc_exchange
+    restart: unless-stopped
+    networks:
+      - backend
+
+volumes:
+  exchange_pg_data:
+  exchange_files:
+
+networks:
+  backend:

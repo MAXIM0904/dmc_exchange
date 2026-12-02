@@ -7,9 +7,6 @@ from db.db_models.exchange import (
     News,
     OAuthLoginCode,
     OAuthState,
-    RefreshToken,
-    RegistrationSource,
-    UsedRefreshToken,
     User,
 )
 
@@ -22,8 +19,5 @@ __all__ = [
     "News",
     "OAuthLoginCode",
     "OAuthState",
-    "RefreshToken",
-    "RegistrationSource",
-    "UsedRefreshToken",
     "User",
 ]

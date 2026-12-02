@@ -4,11 +4,9 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
-from sqlalchemy.ext.asyncio import AsyncSession
-
+from db.db import Db
 from core.config import settings
-from core.security import hash_refresh_token
-from db import DuplicateRecordError
+from core.security import sha256_hex
 from db.db_models import BitrixOAuth, OAuthLoginCode, OAuthState, User
 import services.bitrix as bitrix_api
 from services.bitrix import (
@@ -18,38 +16,38 @@ from services.bitrix import (
     oauth_configured,
     portal_host,
 )
-from services.users import provision_from_bitrix
+from services.users import require_known_bitrix_user
 
 logger = logging.getLogger(__name__)
 
-OAUTH_TOKEN_URL = "https://oauth.bitrix24.tech/oauth/token/"
-_STATE_MINUTES = 10
-_CODE_SECONDS = 60
+# OAUTH_TOKEN_URL = "https://oauth.bitrix24.tech/oauth/token/"
+# _STATE_MINUTES = 10
+# _CODE_SECONDS = 60
 
 
-class OAuthRejected(Exception):
-    pass
+# class OAuthRejected(Exception):
+#     pass
 
 
-def authorize_url(state: str) -> str:
-    query = urlencode({"client_id": settings.bitrix_client_id, "state": state})
-    return f"https://{portal_host()}/oauth/authorize/?{query}"
+# def authorize_url(state: str) -> str:
+#     query = urlencode({"client_id": settings.bitrix_client_id, "state": state})
+#     return f"https://{portal_host()}/oauth/authorize/?{query}"
 
 
-def frontend_target(**params: str) -> str:
-    parts = urlsplit(settings.frontend_url.strip())
-    query = dict(parse_qsl(parts.query, keep_blank_values=True))
-    query.update(params)
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+# def frontend_target(**params: str) -> str:
+#     parts = urlsplit(settings.frontend_url.strip())
+#     query = dict(parse_qsl(parts.query, keep_blank_values=True))
+#     query.update(params)
+#     return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
 
 
-async def begin_login(db: AsyncSession) -> str:
+async def begin_login(db: Db) -> str:
     if not oauth_configured():
         raise BitrixError("bitrix request failed")
     state = secrets.token_urlsafe(32)
     db.add(
         OAuthState(
-            state_hash=hash_refresh_token(state),
+            state_hash=sha256_hex(state),
             expires_at=datetime.now(timezone.utc) + timedelta(minutes=_STATE_MINUTES),
         )
     )
@@ -58,8 +56,7 @@ async def begin_login(db: AsyncSession) -> str:
 
 
 async def finish_callback(
-    db: AsyncSession,
-    *,
+    db: Db,
     code: str | None,
     state: str | None,
     domain: str | None,
@@ -67,9 +64,11 @@ async def finish_callback(
 ) -> str:
     if not oauth_configured():
         raise BitrixError("bitrix request failed")
-    if not code or not state or not _domain_matches(domain):
+    if not code or not state:
         raise OAuthRejected()
-    saved = await db.get(OAuthState, hash_refresh_token(state))
+    if domain and not _domain_matches(domain):
+        raise OAuthRejected()
+    saved = await db.get(OAuthState, sha256_hex(state))
     if saved is None or saved.expires_at < datetime.now(timezone.utc):
         raise OAuthRejected()
     await db.delete(saved)
@@ -84,19 +83,14 @@ async def finish_callback(
     if not _domain_matches(endpoint):
         raise OAuthRejected()
     try:
-        profile = await BitrixClient(endpoint, access).current_user()
+        profile = await BitrixClient(endpoint, access).profile()
     except BitrixTokenExpired:
         raise BitrixError("bitrix request failed") from None
-    if not BitrixClient.is_active(profile):
-        raise PermissionError("bitrix user inactive")
     try:
         bitrix_user_id = int(str(profile["ID"]))
     except (KeyError, TypeError, ValueError):
         raise BitrixError("bitrix request failed") from None
-    try:
-        user = await provision_from_bitrix(db, bitrix_user_id=bitrix_user_id, email=_email(profile))
-    except DuplicateRecordError:
-        raise OAuthRejected() from None
+    user = await require_known_bitrix_user(db, bitrix_user_id)
     stored_member = tokens.get("member_id") or member_id or ""
     if not isinstance(stored_member, str):
         stored_member = str(stored_member)
@@ -104,10 +98,10 @@ async def finish_callback(
     return await _issue_login_code(db, user)
 
 
-async def consume_login_code(db: AsyncSession, code: str) -> User:
+async def consume_login_code(db: Db, code: str) -> User:
     if not code:
         raise LookupError("login code missing")
-    row = await db.get(OAuthLoginCode, hash_refresh_token(code))
+    row = await db.get(OAuthLoginCode, sha256_hex(code))
     now = datetime.now(timezone.utc)
     if row is None or row.expires_at < now:
         raise LookupError("login code missing")
@@ -119,24 +113,22 @@ async def consume_login_code(db: AsyncSession, code: str) -> User:
     return user
 
 
-async def ensure_bitrix_active(db: AsyncSession, user: User) -> None:
+async def ensure_bitrix_active(db: Db, user: User) -> None:
     row = await db.get(BitrixOAuth, user.id)
     if row is None:
         raise PermissionError("bitrix user inactive")
-    profile = await _profile(db, row)
-    if not BitrixClient.is_active(profile):
-        raise PermissionError("bitrix user inactive")
+    await _profile(db, row)
 
 
-async def _profile(db: AsyncSession, row: BitrixOAuth) -> dict:
+async def _profile(db: Db, row: BitrixOAuth) -> dict:
     try:
-        return await BitrixClient(row.client_endpoint, row.access_token).current_user()
+        return await BitrixClient(row.client_endpoint, row.access_token).profile()
     except BitrixTokenExpired:
         await _refresh_row(db, row)
-        return await BitrixClient(row.client_endpoint, row.access_token).current_user()
+        return await BitrixClient(row.client_endpoint, row.access_token).profile()
 
 
-async def _refresh_row(db: AsyncSession, row: BitrixOAuth) -> None:
+async def _refresh_row(db: Db, row: BitrixOAuth) -> None:
     try:
         tokens = await _token_request(
             {
@@ -190,7 +182,7 @@ async def _token_request(params: dict) -> dict:
     return data
 
 
-async def _save_tokens(db: AsyncSession, user: User, tokens: dict, *, member_id: str) -> None:
+async def _save_tokens(db: Db, user: User, tokens: dict, *, member_id: str) -> None:
     row = await db.get(BitrixOAuth, user.id)
     if row is None:
         row = BitrixOAuth(
@@ -230,11 +222,11 @@ def _apply_tokens(row: BitrixOAuth, tokens: dict, *, member_id: str) -> None:
     row.access_expires_at = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
 
 
-async def _issue_login_code(db: AsyncSession, user: User) -> str:
+async def _issue_login_code(db: Db, user: User) -> str:
     raw = secrets.token_urlsafe(32)
     db.add(
         OAuthLoginCode(
-            code_hash=hash_refresh_token(raw),
+            code_hash=sha256_hex(raw),
             user_id=user.id,
             expires_at=datetime.now(timezone.utc) + timedelta(seconds=_CODE_SECONDS),
         )
@@ -251,13 +243,3 @@ def _domain_matches(value: str | None) -> bool:
         raw = raw.split("://", 1)[1]
     host = raw.split("/")[0].split("?")[0]
     return host == portal_host()
-
-
-def _email(profile: dict) -> str | None:
-    email = profile.get("EMAIL")
-    if not isinstance(email, str):
-        return None
-    email = email.strip()
-    if not email:
-        return None
-    return email[:320]

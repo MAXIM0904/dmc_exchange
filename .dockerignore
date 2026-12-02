@@ -1,0 +1,10 @@
+.env
+.git
+.venv
+.pytest_cache
+.idea
+.cursor
+nginx
+tests
+**/__pycache__
+**/*.py[cod]

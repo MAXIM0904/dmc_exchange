@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 from fastapi.requests import Request
 
 from api.routing_v1 import router_v1
+from api.v1.auth import oauth_callback_router
 from services.bitrix import BitrixError
 
 app = FastAPI(
@@ -21,7 +22,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(router_v1, prefix="/api/v1")
+app.include_router(router_v1, prefix="/exchange/api/v1")
+app.include_router(oauth_callback_router, prefix="/oauth", tags=["Авторизация через битрикс"])
 
 
 

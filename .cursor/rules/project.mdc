@@ -9,6 +9,8 @@ alwaysApply: true
 
 Слои не смешивать: `api/v1` — HTTP, `api/v1/schema` — Pydantic, `services` — сценарии, `db/db_models` — таблицы, `db/migrations` — Alembic, `core` — настройки, JWT и зависимости FastAPI.
 
+Ручка не работает с базой. В `api/v1` нет `select`, `get`, `add`, `delete`, `flush`, `commit` и `rollback`. Роутер принимает класс сервиса через `Depends()` и переводит доменное исключение в код ответа. Запросы и транзакция живут в `services` и ходят через общий класс `Db` (`db/db.py`): `get`, `scalars`, `execute`, `add`, `delete`, `flush`, `flush_or_duplicate`, `commit`, `rollback`. Новый запрос сначала ищет уже существующий метод `Db` или функцию сервиса, а не пишет сессию заново.
+
 - `summary`, `tags` и `Field(description=...)` — по-русски. `detail` у `HTTPException` — короткий английский, как в коде: `Unauthorized`, `Forbidden`, `Not found`.
 - Секреты только из `.env` через `settings`. Не коммитить `.env`, не писать в логи пароль, access, refresh и `BITRIX_WEBHOOK`.
 - Новые переменные с префиксом `EXCHANGE_`, кроме уже существующего `BITRIX_WEBHOOK`. Каждую добавить в `.env.example`.

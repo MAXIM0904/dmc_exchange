@@ -14,14 +14,15 @@ os.environ["EXCHANGE_POSTGRES_USER"] = "postgres"
 os.environ["EXCHANGE_POSTGRES_PASSWORD"] = "test"
 os.environ["EXCHANGE_POSTGRES_DB"] = "dmc_exchange_test"
 os.environ["EXCHANGE_JWT_SECRET"] = "test-secret-not-production"
-os.environ["EXCHANGE_ADMIN_EMAILS"] = "admin@example.com"
+os.environ["EXCHANGE_TOKEN_FERNET_KEY"] = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+os.environ["EXCHANGE_ADMIN_BITRIX_IDS"] = "1"
 os.environ["EXCHANGE_FILES_DIR"] = _FILES
 os.environ["EXCHANGE_MAX_FILE_SIZE_BYTES"] = "1048576"
 os.environ["BITRIX_WEBHOOK"] = "https://example.invalid/rest/1/token/"
 os.environ["EXCHANGE_BITRIX_PORTAL"] = "portal.example"
 os.environ["EXCHANGE_BITRIX_CLIENT_ID"] = "app.test"
 os.environ["EXCHANGE_BITRIX_CLIENT_SECRET"] = "secret-value"
-os.environ["EXCHANGE_BITRIX_REDIRECT_URI"] = "https://api.example/exchange/api/v1/auth/bitrix/callback"
+os.environ["EXCHANGE_BITRIX_REDIRECT_URI"] = "https://exchange.dmc-mact.ru/oauth/callback"
 os.environ["EXCHANGE_FRONTEND_URL"] = "https://front.example/login"
 
 from alembic import command
@@ -40,7 +41,9 @@ class OAuthMock:
         self.reset()
 
     def reset(self) -> None:
-        self.profile = {"ID": "1", "EMAIL": "ivan@example.com", "ACTIVE": True}
+        self.profile = {"ID": "1", "NAME": "Ivan", "LAST_NAME": "Ivanov"}
+        self.inactive = False
+        self.foreign = False
         self.fail: str | None = None
         self.expired_once = False
         self.refresh_calls = 0
@@ -68,19 +71,20 @@ class OAuthMock:
                 self.access_token = "access-2"
             else:
                 self.access_token = "access-1"
+            endpoint = "https://evil.example/rest/" if self.foreign else "https://portal.example/rest/"
             return httpx.Response(
                 200,
                 json={
                     "access_token": self.access_token,
                     "refresh_token": "refresh-b24",
                     "expires_in": 3600,
-                    "client_endpoint": "https://portal.example/rest/",
+                    "client_endpoint": endpoint,
                     "member_id": "member-1",
                     "scope": "user",
                     "status": "L",
                 },
             )
-        if url.split("?", 1)[0].rstrip("/").endswith("user.current"):
+        if url.split("?", 1)[0].rstrip("/").endswith("profile"):
             if self.fail == "rest":
                 return httpx.Response(
                     200,
@@ -89,15 +93,17 @@ class OAuthMock:
                         "error_description": "secret-value",
                     },
                 )
+            if self.fail == "access":
+                return httpx.Response(200, json={"error": "user_access_error"})
             if self.expired_once:
                 self.expired_once = False
                 return httpx.Response(200, json={"error": "expired_token"})
-            auth = ""
             if request.content:
                 body = httpx.Response(200, content=request.content).json()
                 if isinstance(body, dict) and isinstance(body.get("auth"), str):
-                    auth = body["auth"]
-                    self.current_auths.append(auth)
+                    self.current_auths.append(body["auth"])
+            if self.inactive:
+                return httpx.Response(200, json={"result": []})
             return httpx.Response(200, json={"result": self.profile})
         return httpx.Response(404)
 
@@ -138,8 +144,7 @@ async def clean_database() -> None:
         await conn.execute(
             text(
                 "TRUNCATE activity_log, news, files, folders, "
-                "used_refresh_tokens, refresh_tokens, oauth_login_codes, bitrix_oauth, "
-                "oauth_states, users RESTART IDENTITY CASCADE"
+                "oauth_login_codes, bitrix_oauth, oauth_states, users RESTART IDENTITY CASCADE"
             )
         )
     yield

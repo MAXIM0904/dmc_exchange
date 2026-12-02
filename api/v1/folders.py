@@ -1,56 +1,53 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Annotated
 
-from api.v1.schema.schema_folders import FolderCreate, FolderOut, FolderPatch
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+
 from core.deps import get_current_user, require_perm
-from db import DuplicateRecordError, flush_or_duplicate, get_db
+from db import DuplicateRecordError
 from db.db_models import User
-from services.activity_log import write_activity
-from services.folder_tree import (
-    create_folder,
-    folder_is_nonempty,
-    get_folder,
-    list_folders,
-    require_folder,
-    validate_folder_parent_change,
-)
+from services.folders import Folders
 
 router = APIRouter()
+
+
+class FolderOut(BaseModel):
+    id: int = Field(description="Идентификатор папки")
+    parent_id: int | None = Field(description="Родительская папка. Пусто — корень")
+    name: str = Field(description="Имя папки")
+
+    model_config = {"from_attributes": True}
+
+
+class FolderPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255, description="Новое имя")
+    parent_id: int | None = Field(
+        default=None,
+        description="Новый родитель. Поле null переносит папку в корень. Без поля родитель не меняется",
+    )
 
 
 @router.get("", response_model=list[FolderOut], summary="Список папок")
 async def list_folder_rows(
     parent_id: int | None = Query(default=None, description="Родительская папка. Без параметра — корень"),
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    folders: Folders = Depends(),
 ):
-    return await list_folders(db, parent_id)
+    return await folders.list_in(parent_id)
 
 
 @router.post("", response_model=FolderOut, status_code=201, summary="Создать папку")
 async def create_folder_row(
-    body: FolderCreate,
     request: Request,
+    name: Annotated[str, Body(min_length=1, max_length=255, description="Имя папки")],
+    parent_id: Annotated[int | None, Body(description="Родительская папка. Без поля — корень")] = None,
     user: User = Depends(require_perm("perm_files_upload")),
-    db: AsyncSession = Depends(get_db),
+    folders: Folders = Depends(),
 ):
-    if body.parent_id is not None:
-        await require_folder(db, body.parent_id)
     try:
-        folder = await create_folder(db, name=body.name, parent_id=body.parent_id)
-        await write_activity(
-            db,
-            user=user,
-            action="folder.create",
-            request=request,
-            object_type="folder",
-            object_id=str(folder.id),
-            object_name=folder.name,
-        )
-        await db.commit()
+        return await folders.create(user=user, request=request, name=name, parent_id=parent_id)
     except DuplicateRecordError:
         raise HTTPException(status_code=409, detail="Folder exists")
-    return folder
 
 
 @router.patch("/{folder_id}", response_model=FolderOut, summary="Переименовать или перенести папку")
@@ -59,32 +56,19 @@ async def patch_folder(
     body: FolderPatch,
     request: Request,
     user: User = Depends(require_perm("perm_files_upload")),
-    db: AsyncSession = Depends(get_db),
+    folders: Folders = Depends(),
 ):
-    folder = await get_folder(db, folder_id)
-    if folder is None:
-        raise HTTPException(status_code=404, detail="Not found")
-    old_name = folder.name
-    if body.name is not None:
-        folder.name = body.name
-    if "parent_id" in body.model_fields_set:
-        await validate_folder_parent_change(db, folder_id, body.parent_id)
-        folder.parent_id = body.parent_id
     try:
-        await write_activity(
-            db,
+        folder = await folders.update(
             user=user,
-            action="folder.update",
             request=request,
-            object_type="folder",
-            object_id=str(folder.id),
-            object_name=folder.name,
-            details={"old_name": old_name, "new_name": folder.name},
+            folder_id=folder_id,
+            changes=body.model_dump(exclude_unset=True),
         )
-        await flush_or_duplicate(db)
-        await db.commit()
     except DuplicateRecordError:
         raise HTTPException(status_code=409, detail="Folder exists")
+    if folder is None:
+        raise HTTPException(status_code=404, detail="Not found")
     return folder
 
 
@@ -93,21 +77,10 @@ async def delete_folder(
     folder_id: int,
     request: Request,
     user: User = Depends(require_perm("perm_files_upload")),
-    db: AsyncSession = Depends(get_db),
+    folders: Folders = Depends(),
 ):
-    folder = await get_folder(db, folder_id)
-    if folder is None:
+    result = await folders.delete(user=user, request=request, folder_id=folder_id)
+    if result is None:
         raise HTTPException(status_code=404, detail="Not found")
-    if await folder_is_nonempty(db, folder_id):
+    if result == "not_empty":
         raise HTTPException(status_code=409, detail="Folder not empty")
-    await write_activity(
-        db,
-        user=user,
-        action="folder.delete",
-        request=request,
-        object_type="folder",
-        object_id=str(folder.id),
-        object_name=folder.name,
-    )
-    await db.delete(folder)
-    await db.commit()

@@ -10,12 +10,12 @@ alwaysApply: false
 
 - Схемы в `api/v1/schema/schema_<ресурс>.py`. Ответ: `model_config = {"from_attributes": True}` и русское `description` у каждого поля.
 - Новый роутер зарегистрировать в `api/routing_v1.py`. `prefix` и `tags` — на роутере.
-- Чтение: `Depends(get_current_user)`. Запись: `Depends(require_perm("perm_..."))`. Сессия: `Depends(get_db)`.
-- Мутация пишет `write_activity` (действие `ресурс.глагол`, например `file.upload`) и делает `await db.commit()` в роутере. Сервис сам не коммитит.
+- Чтение: `Depends(get_current_user)`. Запись: `Depends(require_perm("perm_..."))`. База в ручку не приходит: сервисный класс через `Depends()`, без `get_db`.
+- Ручка не вызывает `select`, `get`, `add`, `delete`, `flush`, `commit`, `rollback` и `write_activity`. Это делает сервис и сам завершает транзакцию.
 - `DuplicateRecordError` → `409`. Нет строки → `404` и `detail="Not found"`. Слишком большой файл → `413`. Создание → `201`.
-- `401` и `403` без имени поля и без текста про Битрикс. Наружу не отдавать `password_hash`, сырой refresh и текст `BitrixError`.
+- `401` и `403` без имени поля и без текста про Битрикс. Наружу не отдавать сырой refresh и текст `BitrixError`.
 
 ```python
 user: User = Depends(require_perm("perm_files_upload")),
-db: AsyncSession = Depends(get_db),
+files: Files = Depends(),
 ```

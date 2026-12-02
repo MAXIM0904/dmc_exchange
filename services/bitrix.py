@@ -9,11 +9,11 @@ logger = logging.getLogger(__name__)
 _http: httpx.AsyncClient | None = None
 
 
-def http_client() -> httpx.AsyncClient:
-    global _http
-    if _http is None or _http.is_closed:
-        _http = httpx.AsyncClient(timeout=30.0)
-    return _http
+# def http_client() -> httpx.AsyncClient:
+#     # global _http
+#     if _http is None or _http.is_closed:
+#         _http = httpx.AsyncClient(timeout=30.0)
+#     return _http
 
 
 class BitrixError(Exception):
@@ -22,6 +22,10 @@ class BitrixError(Exception):
 
 
 class BitrixTokenExpired(BitrixError):
+    pass
+
+
+class BitrixNoAccess(BitrixError):
     pass
 
 
@@ -52,6 +56,9 @@ class BitrixClient:
             code = data.get("error")
             if code == "expired_token":
                 raise BitrixTokenExpired("bitrix request failed")
+            if code == "user_access_error":
+                logger.warning("bitrix method %s failed: %s", method, code)
+                raise BitrixNoAccess("bitrix request failed")
             if not isinstance(code, str) or "http" in code.lower() or len(code) > 80:
                 code = "unknown"
             logger.warning("bitrix method %s failed: %s", method, code)
@@ -60,20 +67,18 @@ class BitrixClient:
             raise BitrixError("bitrix request failed")
         return data.get("result", data)
 
-    async def current_user(self) -> dict:
-        result = await self.call("user.current")
+    async def profile(self) -> dict:
+        try:
+            result = await self.call("profile")
+        except BitrixNoAccess:
+            raise PermissionError("bitrix user inactive") from None
+        if isinstance(result, list):
+            if not result:
+                raise PermissionError("bitrix user inactive")
+            raise BitrixError("bitrix request failed")
         if not isinstance(result, dict):
             raise BitrixError("bitrix request failed")
         return result
-
-    @staticmethod
-    def is_active(user: dict) -> bool:
-        active = user.get("ACTIVE")
-        if active is True:
-            return True
-        if isinstance(active, str):
-            return active.upper() in ("Y", "TRUE", "1")
-        return False
 
 
 def oauth_configured() -> bool:

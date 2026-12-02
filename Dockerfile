@@ -5,10 +5,10 @@ WORKDIR /opt/app
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
-COPY dmc_exchange/requirements.txt ./
+COPY requirements.txt ./
 RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir -r requirements.txt
 
-COPY dmc_exchange ./dmc_exchange
+COPY . .
 
 EXPOSE 8000
 

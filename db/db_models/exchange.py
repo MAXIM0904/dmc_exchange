@@ -1,4 +1,3 @@
-import enum
 import uuid
 from datetime import datetime
 
@@ -6,7 +5,6 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     DateTime,
-    Enum,
     ForeignKey,
     Index,
     Integer,
@@ -23,25 +21,21 @@ class Base(DeclarativeBase):
     pass
 
 
-class RegistrationSource(str, enum.Enum):
-    bitrix = "bitrix"
-
-
 class User(Base):
     __tablename__ = "users"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    login: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
-    password_hash: Mapped[str | None] = mapped_column(String(255))
-    bitrix_user_id: Mapped[int] = mapped_column(Integer, unique=True, nullable=False)
-    email: Mapped[str | None] = mapped_column(String(320))
-    registration_source: Mapped[RegistrationSource] = mapped_column(
-        Enum(RegistrationSource, name="registration_source"),
-        nullable=False,
+    id: Mapped[int] = mapped_column(
+        Integer, primary_key=True, autoincrement=False, comment="Пишем сюда bitrix_id, так как он уникальный"
     )
-    perm_files_upload: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    perm_news_publish: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # login: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    personal_photo: Mapped[str] = mapped_column(String(512), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=True)
+    last_name: Mapped[str] = mapped_column(String(255), nullable=True)
+    # first_name: Mapped[str] = mapped_column(String(255), nullable=True)
+    perm_files_upload: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    perm_news_publish: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     perm_users_manage: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -69,24 +63,6 @@ class OAuthLoginCode(Base):
     code_hash: Mapped[str] = mapped_column(String(128), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-
-
-class RefreshToken(Base):
-    __tablename__ = "refresh_tokens"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    token_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-
-
-class UsedRefreshToken(Base):
-    __tablename__ = "used_refresh_tokens"
-
-    token_hash: Mapped[str] = mapped_column(String(128), primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class Folder(Base):

@@ -6,12 +6,12 @@ alwaysApply: false
 
 # Роль домена
 
-Функция сервиса принимает `AsyncSession` и возвращает модель или доменное исключение. `await db.commit()` остаётся в роутере. Перед ограничением уникальности — `flush_or_duplicate`.
+Сценарий принимает `Db` из `db/db.py` и сам делает `commit`, а при отказе входа — `rollback`. Ручка сессию не видит. Общие операции — методы `Db`: не открывать `AsyncSession` в сервисе и не копировать `select`/`flush`, если метод уже есть. Перед ограничением уникальности — `await db.flush_or_duplicate()`. Класс ресурса (`Files`, `Folders`, `NewsItems`, `Users`, `Activity`, `AuthFlow`) получает `Db` через `Depends(get_db)` и отдаётся ручке как `Depends()`.
 
 Новый код кидает доменные исключения, не `HTTPException`:
 
 - нет активного пользователя Битрикс — `PermissionError`;
-- дубль логина или имени — `DuplicateRecordError` из `dmc_exchange.db`;
+- дубль логина или имени — `DuplicateRecordError` из `db`;
 - файл больше лимита — `FileTooLarge`;
 - ошибка вебхука — `BitrixError` без текста вебхука в сообщении.
 
@@ -19,4 +19,4 @@ alwaysApply: false
 
 Файлы: в хранилище ключ — uuid, пользователю — `basename_only`. Если запись в БД не удалась, вызвать `delete_object`. Лимит размера брать из `settings.max_file_size_bytes`. Каталог — `settings.files_dir`, не хардкод пути.
 
-Журнал: сервис не собирает IP. Роутер передаёт `request` в `write_activity`.
+Журнал: `write_activity` вызывает сервис. Роутер передаёт `request`. IP и User-Agent сервис сам не читает.

@@ -1,15 +1,14 @@
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
 import httpx
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, select, text
 
 from core.config import settings
-from core.security import decode_access_token
+from core.security import create_access_token, create_refresh_token, decode_access_token
 from db.db import SessionLocal, engine
-from db.db_models import RefreshToken, User
+from db.db_models import User
 from main import app
 from services.bitrix import BitrixClient, BitrixError
 
@@ -20,6 +19,14 @@ SECRET = "secret-value"
 
 def bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
+
+
+async def renew(http: AsyncClient, access: str, refresh: str):
+    return await http.post(
+        f"{API}/auth/refresh",
+        json={"refresh_token": refresh},
+        headers=bearer(access),
+    )
 
 
 async def client():
@@ -43,20 +50,47 @@ async def start_login(http: AsyncClient) -> str:
     return query["state"]
 
 
-async def callback(http: AsyncClient, state: str, *, domain: str = PORTAL, code: str = "bitrix-code"):
-    return await http.get(
-        f"{API}/auth/bitrix/callback",
-        params={"code": code, "state": state, "domain": domain, "member_id": "member-1"},
-    )
+async def callback(
+    http: AsyncClient,
+    state: str,
+    *,
+    domain: str | None = PORTAL,
+    code: str = "bitrix-code",
+):
+    params: dict[str, str] = {"code": code, "state": state}
+    if domain is not None:
+        params["domain"] = domain
+        params["member_id"] = "member-1"
+    return await http.get("/oauth/callback", params=params)
 
 
-async def sign_in(http: AsyncClient, oauth, *, bx_id: int, email: str, active: bool = True):
-    oauth.profile = {"ID": str(bx_id), "EMAIL": email, "ACTIVE": active}
+async def allow_employee(bx_id: int, *, manage: bool = False) -> None:
+    async with SessionLocal() as db:
+        found = await db.scalar(select(User).where(User.bitrix_user_id == bx_id))
+        if found is not None:
+            return
+        db.add(
+            User(
+                login=f"bx{bx_id}",
+                bitrix_user_id=bx_id,
+                perm_users_manage=manage,
+            )
+        )
+        await db.commit()
+
+
+async def sign_in(http: AsyncClient, oauth, *, bx_id: int, active: bool = True, manage: bool = False):
+    await allow_employee(bx_id, manage=manage)
+    oauth.profile = {"ID": str(bx_id), "NAME": "Ivan", "LAST_NAME": "Ivanov"}
+    oauth.inactive = not active
     state = await start_login(http)
-    back = await callback(http, state)
+    back = await callback(http, state, domain=None)
     query = redirect_query(back)
     assert "code" in query, back.headers.get("location")
-    assert SECRET not in back.headers["location"]
+    location = back.headers["location"]
+    assert SECRET not in location
+    assert "access-1" not in location
+    assert "refresh-b24" not in location
     return await http.post(f"{API}/auth/bitrix/complete", json={"code": query["code"]})
 
 
@@ -82,13 +116,14 @@ async def test_health():
 
 async def test_oauth_schema():
     async with engine.connect() as conn:
-        nullable = await conn.execute(
+        leftover = await conn.execute(
             text(
-                "SELECT is_nullable FROM information_schema.columns "
-                "WHERE table_name = 'users' AND column_name = 'password_hash'"
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = 'users' "
+                "AND column_name IN ('password_hash', 'email', 'registration_source')"
             )
         )
-        assert nullable.scalar_one() == "YES"
+        assert leftover.first() is None
         found = await conn.execute(
             text("SELECT 1 FROM information_schema.tables WHERE table_name = 'bitrix_oauth'")
         )
@@ -108,16 +143,21 @@ async def test_migrations_drop_lk_column():
 
 async def test_oauth_login_issues_service_tokens(oauth):
     async with await client() as http:
-        ok = await sign_in(http, oauth, bx_id=10, email="ivan@example.com")
+        ok = await sign_in(http, oauth, bx_id=10)
         assert ok.status_code == 200, ok.text
         body = ok.json()
         assert body["token_type"] == "bearer"
         assert body["access_token"]
         assert body["refresh_token"]
         assert "secret-value" not in ok.text
+        assert "access-1" not in ok.text
         assert decode_access_token(body["access_token"])
+        me = await http.get(f"{API}/users/me/permissions", headers=bearer(body["access_token"]))
+        assert me.status_code == 200, me.text
+        assert me.json()["login"] == "bx10"
+        assert me.json()["perm_users_manage"] is False
 
-        again = await sign_in(http, oauth, bx_id=10, email="ivan@example.com")
+        again = await sign_in(http, oauth, bx_id=10)
         assert again.status_code == 200, again.text
         assert decode_access_token(again.json()["access_token"]) == decode_access_token(body["access_token"])
 
@@ -137,32 +177,46 @@ async def test_oauth_callback_rejects_bad_state_domain_and_code(oauth):
 
         state = await start_login(http)
         oauth.fail = "grant"
-        bad_code = await callback(http, state)
+        bad_code = await callback(http, state, domain=None)
         assert redirect_query(bad_code)["error"] == "unauthorized"
         oauth.fail = None
 
-        missing = await http.get(f"{API}/auth/bitrix/callback", params={"domain": PORTAL})
+        state = await start_login(http)
+        oauth.foreign = True
+        foreign = await callback(http, state, domain=None)
+        assert redirect_query(foreign)["error"] == "unauthorized"
+        oauth.foreign = False
+
+        missing = await http.get("/oauth/callback", params={"domain": PORTAL})
         assert redirect_query(missing)["error"] == "unauthorized"
 
 
 async def test_inactive_bitrix_user_is_forbidden(oauth):
     async with await client() as http:
-        oauth.profile = {"ID": "11", "EMAIL": "old@example.com", "ACTIVE": False}
+        oauth.profile = {"ID": "11", "NAME": "Old", "LAST_NAME": "User"}
+        oauth.inactive = True
         state = await start_login(http)
-        back = await callback(http, state)
+        back = await callback(http, state, domain=None)
         assert redirect_query(back)["error"] == "forbidden"
         assert "code" not in redirect_query(back)
+        oauth.inactive = False
+        oauth.fail = "access"
+        state = await start_login(http)
+        denied_app = await callback(http, state, domain=None)
+        assert redirect_query(denied_app)["error"] == "forbidden"
+        oauth.fail = None
+        oauth.profile = {"ID": "77", "NAME": "No", "LAST_NAME": "Access"}
+        state = await start_login(http)
+        unknown = await callback(http, state, domain=None)
+        assert redirect_query(unknown)["error"] == "forbidden"
         async with SessionLocal() as db:
             count = await db.scalar(select(func.count()).select_from(User))
         assert count == 0
 
-        logged = await sign_in(http, oauth, bx_id=15, email="ivan@example.com")
+        logged = await sign_in(http, oauth, bx_id=15)
         assert logged.status_code == 200, logged.text
-        oauth.profile["ACTIVE"] = False
-        denied = await http.post(
-            f"{API}/auth/refresh",
-            json={"refresh_token": logged.json()["refresh_token"]},
-        )
+        oauth.inactive = True
+        denied = await renew(http, logged.json()["access_token"], logged.json()["refresh_token"])
         assert denied.status_code == 403
         assert denied.json()["detail"] == "Forbidden"
 
@@ -203,13 +257,10 @@ async def test_bitrix_outage_hides_the_reason(oauth):
         assert "webhook" not in back.headers["location"]
 
         oauth.fail = None
-        logged = await sign_in(http, oauth, bx_id=16, email="ivan@example.com")
+        logged = await sign_in(http, oauth, bx_id=16)
         assert logged.status_code == 200, logged.text
         oauth.fail = "rest"
-        response = await http.post(
-            f"{API}/auth/refresh",
-            json={"refresh_token": logged.json()["refresh_token"]},
-        )
+        response = await renew(http, logged.json()["access_token"], logged.json()["refresh_token"])
     assert response.status_code == 503, response.text
     assert response.json()["detail"] == "Bitrix unavailable"
     assert "secret" not in response.text
@@ -218,20 +269,14 @@ async def test_bitrix_outage_hides_the_reason(oauth):
 
 async def test_refresh_renews_bitrix_token_only_when_expired(oauth):
     async with await client() as http:
-        logged = await sign_in(http, oauth, bx_id=18, email="ivan@example.com")
+        logged = await sign_in(http, oauth, bx_id=18)
         assert oauth.refresh_calls == 0
-        rotated = await http.post(
-            f"{API}/auth/refresh",
-            json={"refresh_token": logged.json()["refresh_token"]},
-        )
+        rotated = await renew(http, logged.json()["access_token"], logged.json()["refresh_token"])
         assert rotated.status_code == 200, rotated.text
         assert oauth.refresh_calls == 0
 
         oauth.expired_once = True
-        renewed = await http.post(
-            f"{API}/auth/refresh",
-            json={"refresh_token": rotated.json()["refresh_token"]},
-        )
+        renewed = await renew(http, rotated.json()["access_token"], rotated.json()["refresh_token"])
         assert renewed.status_code == 200, renewed.text
         assert oauth.refresh_calls == 1
         assert "access-2" in oauth.current_auths
@@ -239,50 +284,58 @@ async def test_refresh_renews_bitrix_token_only_when_expired(oauth):
 
 async def test_refresh_rotation_reuse_logout_and_expiry(oauth):
     async with await client() as http:
-        first = await sign_in(http, oauth, bx_id=16, email="ivan@example.com")
-        other = await sign_in(http, oauth, bx_id=16, email="ivan@example.com")
-        refresh_a = first.json()["refresh_token"]
+        first = await sign_in(http, oauth, bx_id=16)
+        other = await sign_in(http, oauth, bx_id=17)
         access_a = first.json()["access_token"]
+        refresh_a = first.json()["refresh_token"]
+        access_b = other.json()["access_token"]
         refresh_b = other.json()["refresh_token"]
 
-        rotated = await http.post(f"{API}/auth/refresh", json={"refresh_token": refresh_a})
+        rotated = await renew(http, access_a, refresh_a)
         assert rotated.status_code == 200, rotated.text
-        refresh_new = rotated.json()["refresh_token"]
-        assert refresh_new != refresh_a
+        assert rotated.json()["refresh_token"] != refresh_a
+        reused = await renew(http, access_a, refresh_a)
+        assert reused.status_code == 200, reused.text
 
-        reused = await http.post(f"{API}/auth/refresh", json={"refresh_token": refresh_a})
-        assert reused.status_code == 401
-        killed = await http.post(f"{API}/auth/refresh", json={"refresh_token": refresh_new})
-        assert killed.status_code == 401
-        other_session = await http.post(f"{API}/auth/refresh", json={"refresh_token": refresh_b})
-        assert other_session.status_code == 401
+        mismatch = await renew(http, access_b, refresh_a)
+        assert mismatch.status_code == 401
+        assert mismatch.json()["detail"] == "Unauthorized"
+        own = await renew(http, access_b, refresh_b)
+        assert own.status_code == 200, own.text
 
-        again = await sign_in(http, oauth, bx_id=16, email="ivan@example.com")
-        access = again.json()["access_token"]
-        refresh = again.json()["refresh_token"]
-        logged_out = await http.post(f"{API}/auth/logout", headers=bearer(access))
+        user_id = decode_access_token(access_a)
+        previous_minutes = settings.access_token_expire_minutes
+        settings.access_token_expire_minutes = -1
+        try:
+            expired_access, _ = create_access_token(user_id)
+        finally:
+            settings.access_token_expire_minutes = previous_minutes
+        stale = await http.get(f"{API}/folders", headers=bearer(expired_access))
+        assert stale.status_code == 401
+        renewed = await renew(http, expired_access, refresh_a)
+        assert renewed.status_code == 200, renewed.text
+
+        logged_out = await http.post(f"{API}/auth/logout", headers=bearer(access_a))
         assert logged_out.status_code == 204
-        still_open = await http.get(f"{API}/folders", headers=bearer(access))
+        still_open = await http.get(f"{API}/folders", headers=bearer(access_a))
         assert still_open.status_code == 200
-        after_logout = await http.post(f"{API}/auth/refresh", json={"refresh_token": refresh})
-        assert after_logout.status_code == 401
+        after_logout = await renew(http, access_a, refresh_a)
+        assert after_logout.status_code == 200, after_logout.text
 
-        fresh = await sign_in(http, oauth, bx_id=16, email="ivan@example.com")
-        async with SessionLocal() as db:
-            await db.execute(
-                update(RefreshToken).values(expires_at=datetime.now(timezone.utc) - timedelta(minutes=1))
-            )
-            await db.commit()
-        expired = await http.post(
-            f"{API}/auth/refresh",
-            json={"refresh_token": fresh.json()["refresh_token"]},
-        )
+        previous_days = settings.refresh_token_expire_days
+        settings.refresh_token_expire_days = -1
+        try:
+            expired_refresh = create_refresh_token(user_id)
+        finally:
+            settings.refresh_token_expire_days = previous_days
+        expired = await renew(http, access_a, expired_refresh)
         assert expired.status_code == 401, expired.text
-        assert access_a
+        missing = await http.post(f"{API}/auth/refresh", json={"refresh_token": refresh_b})
+        assert missing.status_code == 401
 
 
 async def _admin_and_user(http: AsyncClient, oauth):
-    admin_login = await sign_in(http, oauth, bx_id=1, email="admin@example.com")
+    admin_login = await sign_in(http, oauth, bx_id=1, manage=True)
     assert admin_login.status_code == 200, admin_login.text
     admin_token = admin_login.json()["access_token"]
     admin_perms = await http.get(f"{API}/users/me/permissions", headers=bearer(admin_token))
@@ -290,7 +343,7 @@ async def _admin_and_user(http: AsyncClient, oauth):
     assert admin_perms.json()["perm_files_upload"] is False
     assert admin_perms.json()["perm_news_publish"] is False
 
-    user_login = await sign_in(http, oauth, bx_id=2, email="ivan@example.com")
+    user_login = await sign_in(http, oauth, bx_id=2)
     assert user_login.status_code == 200, user_login.text
     user_token = user_login.json()["access_token"]
     user_id = decode_access_token(user_token)

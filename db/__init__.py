@@ -1,3 +1,3 @@
-from db.db import DuplicateRecordError, flush_or_duplicate, get_db
+from db.db import Db, DuplicateRecordError, get_db
 
-__all__ = ["DuplicateRecordError", "flush_or_duplicate", "get_db"]
+__all__ = ["Db", "DuplicateRecordError", "get_db"]

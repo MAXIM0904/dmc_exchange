@@ -16,7 +16,7 @@ model: inherit
 - Уникальное имя папки и файла действует среди соседей. Корень (`parent_id` или `folder_id` IS NULL) — отдельный partial unique index.
 - Папку с детьми или файлами не удалять каскадом: FK с `ondelete="RESTRICT"`.
 - Приложение ходит через asyncpg. Alembic берёт синхронный URL: `database_url(async_driver=False)`.
-- Нарушение уникальности снаружи ловит `flush_or_duplicate` → `DuplicateRecordError`. Не подменяй это ручной проверкой без индекса.
+- Нарушение уникальности снаружи ловит `Db.flush_or_duplicate` → `DuplicateRecordError`. Не подменяй это ручной проверкой без индекса.
 
 Не выдумывай регистрацию через ЛК: источник регистрации — enum `bitrix`. Не добавляй колонку, которую не использует задача.
 
