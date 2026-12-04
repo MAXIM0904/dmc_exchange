@@ -10,7 +10,7 @@ alwaysApply: false
 
 `openapi.yaml` и `FRONTEND_PROMPT.md` описывают тот же API, что `api/v1`. Расхождение чинить в ту же правку, что и роутер.
 
-- Сервер в спецификации: `https://dmc-mact.ru/exchange/api/v1`. Security — `bearerAuth` на всех ручках, кроме `/auth/bitrix`, `/oauth/callback`, `/auth/bitrix/complete` и refresh. Возврат Битрикс — `GET /oauth/callback` на хосте сервиса, не под префиксом `/exchange/api/v1`.
+- Сервер в спецификации: `https://dmc-mact.ru/exchange/api/v1`. Security — `bearerAuth` на всех ручках, кроме `GET /oauth/callback` и refresh. Возврат Битрикс — `GET /oauth/callback` на хосте сервиса, не под префиксом `/exchange/api/v1`. Ответ колбэка — JSON с токенами.
 - Коды в тексте для фронта: `401` — один refresh (access в заголовке, даже просроченный, и refresh в теле) и повтор запроса. Повтор того же refresh сессию не гасит. `403` — причину не показывать. `409` — дубль имени или непустая папка.
 - Чтение доступно вошедшему. Кнопки записи зависят от `GET /users/me/permissions`.
 - Access фронт держит в памяти. Refresh — отдельно (httpOnly cookie или защищённое хранилище). В промпт фронта не вставлять код UI.

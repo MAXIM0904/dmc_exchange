@@ -23,6 +23,9 @@ class Db:
     async def add(self, instance):
         self.session.add(instance)
 
+    async def merge(self, instance):
+        return await self.session.merge(instance)
+
     async def delete(self, instance) -> None:
         await self.session.delete(instance)
 

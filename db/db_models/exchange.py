@@ -21,48 +21,42 @@ class Base(DeclarativeBase):
     pass
 
 
-class User(Base):
+class CommonData(Base):
+    __abstract__ = True
+
+    # id: Mapped[int] = mapped_column(
+    #     BigInteger, primary_key=True,
+    #     autoincrement=True,
+    #     comment="id профиля"
+    # )
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+
+class User(CommonData):
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(
         Integer, primary_key=True, autoincrement=False, comment="Пишем сюда bitrix_id, так как он уникальный"
     )
-    # login: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
     personal_photo: Mapped[str] = mapped_column(String(512), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=True)
     last_name: Mapped[str] = mapped_column(String(255), nullable=True)
-    # first_name: Mapped[str] = mapped_column(String(255), nullable=True)
+    password_hash: Mapped[str] = mapped_column(String(512), nullable=True)
     perm_files_upload: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     perm_news_publish: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     perm_users_manage: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    is_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-
-
-class OAuthState(Base):
-    __tablename__ = "oauth_states"
-
-    state_hash: Mapped[str] = mapped_column(String(128), primary_key=True)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-
-
-class BitrixOAuth(Base):
-    __tablename__ = "bitrix_oauth"
-
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
-    access_token: Mapped[str] = mapped_column(Text, nullable=False)
-    refresh_token: Mapped[str] = mapped_column(Text, nullable=False)
-    access_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    client_endpoint: Mapped[str] = mapped_column(String(512), nullable=False)
-    member_id: Mapped[str] = mapped_column(String(128), nullable=False)
-
-
-class OAuthLoginCode(Base):
-    __tablename__ = "oauth_login_codes"
-
-    code_hash: Mapped[str] = mapped_column(String(128), primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, comment="время обновления",
+        server_default=text('now()'), onupdate=text('now()')
+    )
 
 
 class Folder(Base):
@@ -118,7 +112,7 @@ class File(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class News(Base):
+class News(CommonData):
     __tablename__ = "news"
     __table_args__ = (Index("ix_news_published_created", "is_published", "created_at"),)
 
@@ -127,12 +121,6 @@ class News(Base):
     body: Mapped[str] = mapped_column(Text, nullable=False)
     author_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     is_published: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        server_default=func.now(),
-        onupdate=func.now(),
-    )
 
 
 class ActivityLog(Base):

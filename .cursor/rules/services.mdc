@@ -13,7 +13,7 @@ alwaysApply: false
 - нет активного пользователя Битрикс — `PermissionError`;
 - дубль логина или имени — `DuplicateRecordError` из `db`;
 - файл больше лимита — `FileTooLarge`;
-- ошибка вебхука — `BitrixError` без текста вебхука в сообщении.
+- сбой запроса в Битрикс — `BitrixError`, в тексте нет URL и секрета.
 
 `HTTPException` уже есть в `folder_tree`. В новые функции его не копировать.
 

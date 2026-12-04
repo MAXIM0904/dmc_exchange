@@ -1,14 +1,9 @@
-import hashlib
 from datetime import datetime, timedelta, timezone
 
 from cryptography.fernet import Fernet, InvalidToken
 from jose import JWTError, jwt
 
 from core.config import settings
-
-
-def sha256_hex(value: str) -> str:
-    return hashlib.sha256(value.encode()).hexdigest()
 
 
 def _fernet() -> Fernet:

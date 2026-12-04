@@ -25,7 +25,7 @@ async def write_activity(
         user_agent = request.headers.get("user-agent")
     row = ActivityLog(
         user_id=user.id if user else None,
-        user_login=user.login if user else None,
+        user_login=str(user.id) if user else None,
         action=action,
         object_type=object_type,
         object_id=object_id,
@@ -34,7 +34,7 @@ async def write_activity(
         ip=ip,
         user_agent=user_agent,
     )
-    db.add(row)
+    await db.add(row)
 
 
 async def list_activity(
@@ -54,7 +54,7 @@ async def list_activity(
         q = q.where(ActivityLog.created_at >= from_ts)
     if to_ts is not None:
         q = q.where(ActivityLog.created_at <= to_ts)
-    return list((await db.execute(q)).scalars().all())
+    return await db.scalars(q)
 
 
 class Activity:

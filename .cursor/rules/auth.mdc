@@ -1,5 +1,5 @@
 ---
-description: Роль доступа — вход через OAuth Битрикс24, JWT, refresh и проверка активности
+description: Роль доступа — вход через колбэк Битрикс24, JWT и refresh
 globs:
   - core/security.py
   - core/deps.py
@@ -7,23 +7,18 @@ globs:
   - api/v1/auth.py
   - api/v1/schema/schema_auth.py
   - services/bitrix.py
-  - services/bitrix_oauth.py
+  - services/auth_flow.py
   - services/users.py
 alwaysApply: false
 ---
 
 # Роль доступа
 
-Вход — OAuth 2.0 локального приложения Битрикс24, не пароль сервиса. Портал один, из `EXCHANGE_BITRIX_PORTAL`. Пользователь его не вводит.
+Вход — один `GET /oauth/callback`. Битрикс присылает `code`. Сервис меняет его на `user_id` через `EXCHANGE_BITRIX_PORTAL` и отдаёт свои JWT. Учётка создаётся сама: `users.id` равен `user_id`.
 
-- `GET /auth/bitrix` кладёт `state` (в БД только sha256, около 10 минут) и отвечает `302` на `https://{portal}/oauth/authorize/` с `client_id` и `state`. `client_secret` в этот URL не попадает.
-- `GET /oauth/callback` (`https://exchange.dmc-mact.ru/oauth/callback`) сразу меняет `code` на токене `https://oauth.bitrix24.tech/oauth/token/` (`grant_type=authorization_code`, снова `client_id` и `client_secret`). Обязательны `code` и `state`. `domain`, если пришёл и не совпал с порталом, — отказ. `client_endpoint` из ответа токена должен совпасть с порталом. Дальше `POST {client_endpoint}profile` с `auth` равным access-токену. Успех — учётка и `302` на фронт с одноразовым `code`. Чужой `state`, домен или код — `error=unauthorized`. Пустой `result` или `user_access_error` — `error=forbidden`, токены сервиса не выдавать. Сбой Битрикс — `error=unavailable`. В адресе нет токенов Битрикс и `client_secret`. Вебхук для входа не вызывать.
-- `POST /auth/bitrix/complete` с `{ "code" }` отдаёт свои JWT. Плохой код — `401` / `Unauthorized`. Неактивен — `403` / `Forbidden`.
-- Битрикс только подтверждает, кто вошёл (`ID` из `profile`). Пускать, если этот id уже есть в `users.bitrix_user_id`. Нет строки — `error=forbidden`, учётка не создаётся, токены не выдавать. Логин и права уже лежащей строки не переписывать.
-- Access: HS256, `typ=access`, `sub` — id пользователя, затем Fernet. Пустой `EXCHANGE_JWT_SECRET` или `EXCHANGE_TOKEN_FERNET_KEY` — `RuntimeError`, не подписывать.
-- Refresh сервиса — такой же JWT с `typ=refresh`, тоже под Fernet, в базу не писать. `POST /auth/refresh` требует access в `Authorization` (срок не проверять, подпись обязательна) и `refresh_token` в теле. Разные пользователи, неверный тип или просроченный refresh — `401`. Повтор уже показанного refresh сессию не отзывает. `POST /auth/logout` только пишет журнал.
-- Вход и refresh ещё раз проверяют доступ через `profile` сохранённым access. Токен Битрикс продлевать только если метод вернул `expired_token`, один раз, затем повторить вызов. Пустой `result`, `user_access_error` или нет пары токенов Битрикс — `403`, свои токены не выдавать.
-- `get_current_user` не различает просроченный, чужой и битый токен: всегда `401`.
-- Пустые ключи приложения, портал или адрес фронта — `503` / `Bitrix unavailable`.
-
-Не логировать query callback, тело `/auth/bitrix/complete` и `/auth/refresh`, заголовок `Authorization`, `client_secret` и токены Битрикс.
+- Профиль (`POST EXCHANGE_PROFILE_URL`, форма `auth`) запрашивать, только если строки нет или `updated_at` старше 5 дней. Обновлять `name`, `last_name`, `personal_photo`. Права не переписывать.
+- Нет `code` или обмен не `200` — `401` / `Unauthorized`. Сбой профиля — `503` / `Bitrix unavailable`.
+- `GET /auth/bitrix` и `POST /auth/bitrix/complete` нет. Токены Битрикса не хранить и не логировать.
+- Access: HS256, `typ=access`, `sub` — id, затем Fernet. Пустой `EXCHANGE_JWT_SECRET` или `EXCHANGE_TOKEN_FERNET_KEY` — отказ, не подпись.
+- Refresh — JWT `typ=refresh` под Fernet, в базу не писать. `POST /auth/refresh` сверяет access из заголовка (срок не важен) и refresh из тела. Нет пользователя или пара не сходится — `401`. В Битрикс на refresh не ходить. Logout только журнал.
+- Чтение закрывает `get_current_user`. Запись — `require_perm`. `get_current_user` не различает просроченный, чужой и битый токен: всегда `401`.

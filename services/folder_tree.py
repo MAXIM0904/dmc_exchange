@@ -10,12 +10,12 @@ async def get_folder(db: Db, folder_id: int) -> Folder | None:
 
 async def list_folders(db: Db, parent_id: int | None) -> list[Folder]:
     q = select(Folder).where(Folder.parent_id == parent_id).order_by(Folder.name)
-    return list((await db.execute(q)).scalars().all())
+    return await db.scalars(q)
 
 
 async def create_folder(db: Db, *, name: str, parent_id: int | None) -> Folder:
     folder = Folder(parent_id=parent_id, name=name)
-    db.add(folder)
+    await db.add(folder)
     await db.flush_or_duplicate()
     return folder
 
@@ -28,15 +28,10 @@ async def folder_is_nonempty(db: Db, folder_id: int) -> bool:
     return bool((await db.execute(select(has_children))).scalar())
 
 
-async def require_folder(
-    db: Db,
-    folder_id: int,
-    *,
-    not_found_status: int = status.HTTP_404_NOT_FOUND,
-) -> Folder:
+async def require_folder(db: Db, folder_id: int) -> Folder:
     row = await get_folder(db, folder_id)
     if row is None:
-        raise HTTPException(status_code=not_found_status, detail="Folder not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Folder not found")
     return row
 
 
@@ -49,14 +44,12 @@ async def validate_folder_parent_change(
         return
     if new_parent_id == folder_id:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Folder cycle")
-    rows = (await db.execute(select(Folder.id, Folder.parent_id))).all()
-    parents = {row.id: row.parent_id for row in rows}
-    if new_parent_id not in parents:
+    ancestors = select(Folder.id, Folder.parent_id).where(Folder.id == new_parent_id).cte(recursive=True)
+    ancestors = ancestors.union(
+        select(Folder.id, Folder.parent_id).where(Folder.id == ancestors.c.parent_id)
+    )
+    ids = await db.scalars(select(ancestors.c.id))
+    if not ids:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Folder not found")
-    current: int | None = new_parent_id
-    seen: set[int] = set()
-    while current is not None:
-        if current == folder_id or current in seen:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Folder cycle")
-        seen.add(current)
-        current = parents.get(current)
+    if folder_id in ids:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Folder cycle")

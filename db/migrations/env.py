@@ -3,18 +3,38 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
-from core.config import database_url
+from core.config import settings
 from db.db_models import Base
+from sqlalchemy.engine import URL
+
+
+
 
 config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 # ConfigParser treats '%' as interpolation; escape for alembic.ini
+
+db_url = URL.create(
+    drivername="postgresql",
+    username=settings.postgres_user,
+    password=settings.postgres_password,
+    host=settings.postgres_host,
+    port=int(settings.postgres_port),
+    database=settings.exchange_db,
+)
+
+print("43t43t43t3sdrere")
+print(db_url.render_as_string(hide_password=False).replace("%", "%%"))
+
 config.set_main_option(
     "sqlalchemy.url",
-    database_url(async_driver=False).replace("%", "%%"),
+    db_url.render_as_string(hide_password=False).replace("%", "%%")
 )
+
+if config.config_file_name is not None:
+    fileConfig(config.config_file_name)
 
 target_metadata = Base.metadata
 

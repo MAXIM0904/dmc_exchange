@@ -1,20 +1,16 @@
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import parse_qsl, urlsplit
 
-import httpx
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import func, select, text
+from sqlalchemy import text
 
 from core.config import settings
 from core.security import create_access_token, create_refresh_token, decode_access_token
 from db.db import SessionLocal, engine
 from db.db_models import User
 from main import app
-from services.bitrix import BitrixClient, BitrixError
 
 API = "/exchange/api/v1"
-PORTAL = "portal.example"
-SECRET = "secret-value"
 
 
 def bearer(token: str) -> dict[str, str]:
@@ -34,77 +30,27 @@ async def client():
     return AsyncClient(transport=transport, base_url="http://test")
 
 
-def redirect_query(response: httpx.Response) -> dict[str, str]:
-    assert response.status_code == 302, response.text
-    return dict(parse_qsl(urlsplit(response.headers["location"]).query))
-
-
-async def start_login(http: AsyncClient) -> str:
-    response = await http.get(f"{API}/auth/bitrix")
-    query = redirect_query(response)
-    location = response.headers["location"]
-    assert "client_secret" not in location
-    assert SECRET not in location
-    assert PORTAL in location
-    assert "client_id=app.test" in location
-    return query["state"]
-
-
-async def callback(
-    http: AsyncClient,
-    state: str,
-    *,
-    domain: str | None = PORTAL,
-    code: str = "bitrix-code",
-):
-    params: dict[str, str] = {"code": code, "state": state}
-    if domain is not None:
-        params["domain"] = domain
-        params["member_id"] = "member-1"
-    return await http.get("/oauth/callback", params=params)
-
-
 async def allow_employee(bx_id: int, *, manage: bool = False) -> None:
     async with SessionLocal() as db:
-        found = await db.scalar(select(User).where(User.bitrix_user_id == bx_id))
-        if found is not None:
+        if await db.get(User, bx_id) is not None:
             return
         db.add(
             User(
-                login=f"bx{bx_id}",
-                bitrix_user_id=bx_id,
+                id=bx_id,
+                personal_photo="",
+                perm_files_upload=False,
+                perm_news_publish=False,
                 perm_users_manage=manage,
+                updated_at=datetime.now(timezone.utc),
             )
         )
         await db.commit()
 
 
-async def sign_in(http: AsyncClient, oauth, *, bx_id: int, active: bool = True, manage: bool = False):
+async def sign_in(http: AsyncClient, oauth, *, bx_id: int, manage: bool = False):
     await allow_employee(bx_id, manage=manage)
-    oauth.profile = {"ID": str(bx_id), "NAME": "Ivan", "LAST_NAME": "Ivanov"}
-    oauth.inactive = not active
-    state = await start_login(http)
-    back = await callback(http, state, domain=None)
-    query = redirect_query(back)
-    assert "code" in query, back.headers.get("location")
-    location = back.headers["location"]
-    assert SECRET not in location
-    assert "access-1" not in location
-    assert "refresh-b24" not in location
-    return await http.post(f"{API}/auth/bitrix/complete", json={"code": query["code"]})
-
-
-async def test_start_without_portal_is_unavailable():
-    previous = settings.bitrix_portal
-    settings.bitrix_portal = " "
-    try:
-        async with await client() as http:
-            response = await http.get(f"{API}/auth/bitrix")
-    finally:
-        settings.bitrix_portal = previous
-    assert response.status_code == 503
-    assert response.json()["detail"] == "Bitrix unavailable"
-    assert SECRET not in response.text
+    oauth.user_id = bx_id
+    return await http.get("/oauth/callback", params={"code": "bitrix-code", "member_id": "m"})
 
 
 async def test_health():
@@ -114,20 +60,27 @@ async def test_health():
     assert response.json() == {"status": "ok"}
 
 
-async def test_oauth_schema():
+async def test_user_id_is_bitrix_id():
     async with engine.connect() as conn:
         leftover = await conn.execute(
             text(
                 "SELECT column_name FROM information_schema.columns "
                 "WHERE table_name = 'users' "
-                "AND column_name IN ('password_hash', 'email', 'registration_source')"
+                "AND column_name IN ('password_hash', 'email', 'registration_source', 'login', 'bitrix_user_id', 'is_admin')"
             )
         )
         assert leftover.first() is None
-        found = await conn.execute(
+        updated = await conn.execute(
+            text(
+                "SELECT 1 FROM information_schema.columns "
+                "WHERE table_name = 'users' AND column_name = 'updated_at'"
+            )
+        )
+        assert updated.first() is not None
+        oauth_table = await conn.execute(
             text("SELECT 1 FROM information_schema.tables WHERE table_name = 'bitrix_oauth'")
         )
-    assert found.first() is not None
+    assert oauth_table.first() is None
 
 
 async def test_migrations_drop_lk_column():
@@ -141,145 +94,83 @@ async def test_migrations_drop_lk_column():
     assert found.first() is None
 
 
-async def test_oauth_login_issues_service_tokens(oauth):
+async def test_bitrix_callback_issues_tokens_and_skips_fresh_profile(oauth):
+    oauth.user_id = 10
+    oauth.profile = {"NAME": "Ivan", "LAST_NAME": "Ivanov", "PERSONAL_PHOTO": "http://photo"}
     async with await client() as http:
-        ok = await sign_in(http, oauth, bx_id=10)
+        ok = await http.get("/oauth/callback", params={"code": "bitrix-code", "member_id": "m"})
         assert ok.status_code == 200, ok.text
         body = ok.json()
         assert body["token_type"] == "bearer"
         assert body["access_token"]
         assert body["refresh_token"]
         assert "secret-value" not in ok.text
-        assert "access-1" not in ok.text
-        assert decode_access_token(body["access_token"])
+        assert decode_access_token(body["access_token"]) == 10
+        assert oauth.profile_calls == 1
         me = await http.get(f"{API}/users/me/permissions", headers=bearer(body["access_token"]))
         assert me.status_code == 200, me.text
-        assert me.json()["login"] == "bx10"
+        assert me.json()["id"] == 10
         assert me.json()["perm_users_manage"] is False
 
-        again = await sign_in(http, oauth, bx_id=10)
+        again = await http.get("/oauth/callback", params={"code": "bitrix-code", "member_id": "m"})
         assert again.status_code == 200, again.text
-        assert decode_access_token(again.json()["access_token"]) == decode_access_token(body["access_token"])
+        assert oauth.profile_calls == 2
 
         anon = await http.get(f"{API}/folders")
         assert anon.status_code == 401
 
-        reused = await http.post(f"{API}/auth/bitrix/complete", json={"code": "missing"})
-        assert reused.status_code == 401
-        assert reused.json()["detail"] == "Unauthorized"
 
-
-async def test_oauth_callback_rejects_bad_state_domain_and_code(oauth):
-    async with await client() as http:
-        state = await start_login(http)
-        wrong_domain = await callback(http, state, domain="evil.example")
-        assert redirect_query(wrong_domain)["error"] == "unauthorized"
-
-        state = await start_login(http)
-        oauth.fail = "grant"
-        bad_code = await callback(http, state, domain=None)
-        assert redirect_query(bad_code)["error"] == "unauthorized"
-        oauth.fail = None
-
-        state = await start_login(http)
-        oauth.foreign = True
-        foreign = await callback(http, state, domain=None)
-        assert redirect_query(foreign)["error"] == "unauthorized"
-        oauth.foreign = False
-
-        missing = await http.get("/oauth/callback", params={"domain": PORTAL})
-        assert redirect_query(missing)["error"] == "unauthorized"
-
-
-async def test_inactive_bitrix_user_is_forbidden(oauth):
-    async with await client() as http:
-        oauth.profile = {"ID": "11", "NAME": "Old", "LAST_NAME": "User"}
-        oauth.inactive = True
-        state = await start_login(http)
-        back = await callback(http, state, domain=None)
-        assert redirect_query(back)["error"] == "forbidden"
-        assert "code" not in redirect_query(back)
-        oauth.inactive = False
-        oauth.fail = "access"
-        state = await start_login(http)
-        denied_app = await callback(http, state, domain=None)
-        assert redirect_query(denied_app)["error"] == "forbidden"
-        oauth.fail = None
-        oauth.profile = {"ID": "77", "NAME": "No", "LAST_NAME": "Access"}
-        state = await start_login(http)
-        unknown = await callback(http, state, domain=None)
-        assert redirect_query(unknown)["error"] == "forbidden"
-        async with SessionLocal() as db:
-            count = await db.scalar(select(func.count()).select_from(User))
-        assert count == 0
-
-        logged = await sign_in(http, oauth, bx_id=15)
-        assert logged.status_code == 200, logged.text
-        oauth.inactive = True
-        denied = await renew(http, logged.json()["access_token"], logged.json()["refresh_token"])
-        assert denied.status_code == 403
-        assert denied.json()["detail"] == "Forbidden"
-
-
-async def test_bitrix_call_drops_webhook_from_the_error(monkeypatch):
-    replies = iter(
-        (
-            httpx.Response(500),
-            httpx.Response(200, json={"error": "bad", "error_description": "https://secret.example/rest/1/token"}),
+async def test_bitrix_callback_refreshes_stale_profile(oauth):
+    oauth.user_id = 10
+    oauth.profile = {"NAME": "New", "LAST_NAME": "Name", "PERSONAL_PHOTO": "http://new"}
+    async with SessionLocal() as db:
+        db.add(
+            User(
+                id=10,
+                personal_photo="http://old",
+                name="Old",
+                last_name="User",
+                perm_files_upload=False,
+                updated_at=datetime.now(timezone.utc) - timedelta(days=6),
+            )
         )
-    )
-
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return next(replies)
-
-    monkeypatch.setattr(
-        "services.bitrix.http_client",
-        lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
-    )
-    bitrix = BitrixClient("https://secret.example/rest/1/token")
-    for _ in range(2):
-        try:
-            await bitrix.call("user.get", {"ID": 1})
-            assert False, "expected BitrixError"
-        except BitrixError as exc:
-            assert str(exc) == "bitrix request failed"
-            assert "secret" not in str(exc)
-
-
-async def test_bitrix_outage_hides_the_reason(oauth):
+        await db.commit()
     async with await client() as http:
-        oauth.fail = "token"
-        state = await start_login(http)
-        back = await callback(http, state)
-        assert redirect_query(back)["error"] == "unavailable"
-        assert "secret-value" not in back.headers["location"]
-        assert "secret.example" not in back.headers["location"]
-        assert "webhook" not in back.headers["location"]
+        ok = await http.get("/oauth/callback", params={"code": "bitrix-code", "member_id": "m"})
+        assert ok.status_code == 200, ok.text
+    async with SessionLocal() as db:
+        user = await db.get(User, 10)
+        assert user.name == "New"
+        assert user.personal_photo == "http://new"
+        assert user.perm_files_upload is False
+
+
+async def test_bitrix_callback_without_code_is_unauthorized():
+    async with await client() as http:
+        response = await http.get("/oauth/callback")
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Unauthorized"
+
+
+async def test_bitrix_callback_rejects_bad_code_profile_and_inactive(oauth):
+    async with await client() as http:
+        oauth.fail = "grant"
+        denied = await http.get("/oauth/callback", params={"code": "bitrix-code"})
+        assert denied.status_code == 401
+
+        oauth.fail = "profile"
+        oauth.user_id = 77
+        down = await http.get("/oauth/callback", params={"code": "bitrix-code"})
+        assert down.status_code == 503
+        assert "secret" not in down.text
 
         oauth.fail = None
-        logged = await sign_in(http, oauth, bx_id=16)
-        assert logged.status_code == 200, logged.text
-        oauth.fail = "rest"
-        response = await renew(http, logged.json()["access_token"], logged.json()["refresh_token"])
-    assert response.status_code == 503, response.text
-    assert response.json()["detail"] == "Bitrix unavailable"
-    assert "secret" not in response.text
-    assert "webhook" not in response.text
-
-
-async def test_refresh_renews_bitrix_token_only_when_expired(oauth):
-    async with await client() as http:
-        logged = await sign_in(http, oauth, bx_id=18)
-        assert oauth.refresh_calls == 0
-        rotated = await renew(http, logged.json()["access_token"], logged.json()["refresh_token"])
-        assert rotated.status_code == 200, rotated.text
-        assert oauth.refresh_calls == 0
-
-        oauth.expired_once = True
-        renewed = await renew(http, rotated.json()["access_token"], rotated.json()["refresh_token"])
-        assert renewed.status_code == 200, renewed.text
-        assert oauth.refresh_calls == 1
-        assert "access-2" in oauth.current_auths
+        oauth.profile = []
+        oauth.user_id = 78
+        inactive = await http.get("/oauth/callback", params={"code": "bitrix-code"})
+        assert inactive.status_code == 403
+    async with SessionLocal() as db:
+        assert await db.get(User, 78) is None
 
 
 async def test_refresh_rotation_reuse_logout_and_expiry(oauth):

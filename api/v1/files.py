@@ -8,7 +8,7 @@ from core.config import settings
 from core.deps import get_current_user, require_perm
 from db import DuplicateRecordError
 from db.db_models import User
-from services.file_storage import FileTooLarge, basename_only, delete_object, storage_path
+from services.file_storage import FileTooLarge, basename_only
 from services.files import Files
 
 router = APIRouter()
@@ -30,13 +30,10 @@ async def download_file(
     user: User = Depends(get_current_user),
     files: Files = Depends(),
 ):
-    row = await files.get(file_id)
-    if row is None:
+    found = await files.download(file_id, user, request)
+    if found is None:
         raise HTTPException(status_code=404, detail="Not found")
-    path = storage_path(row.storage_key)
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail="Not found")
-    await files.record_download(row, user, request)
+    row, path = found
     return FileResponse(path, filename=row.display_name, media_type=row.mime_type or "application/octet-stream")
 
 
@@ -102,7 +99,5 @@ async def delete_file(
     user: User = Depends(require_perm("perm_files_upload")),
     files: Files = Depends(),
 ):
-    key = await files.delete(user=user, request=request, file_id=file_id)
-    if key is None:
+    if not await files.delete(user=user, request=request, file_id=file_id):
         raise HTTPException(status_code=404, detail="Not found")
-    delete_object(key)

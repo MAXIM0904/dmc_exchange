@@ -7,7 +7,7 @@ from db.db import Db, get_db
 from db.db_models import User
 from db.db_models import File as FileModel
 from services.activity_log import write_activity
-from services.file_storage import delete_object, save_upload
+from services.file_storage import delete_object, save_upload, storage_path
 from services.folder_tree import require_folder
 
 
@@ -58,7 +58,7 @@ async def upload_file(
         sha256=sha256,
         uploaded_by_id=user.id,
     )
-    db.add(row)
+    await db.add(row)
     try:
         await write_activity(
             db,
@@ -113,10 +113,21 @@ async def update_file(
     return row
 
 
-async def delete_file(db: Db, *, user: User, request: Request, file_id: uuid.UUID) -> str | None:
+async def download(db: Db, file_id: uuid.UUID, user: User, request: Request):
     row = await get_file(db, file_id)
     if row is None:
         return None
+    path = storage_path(row.storage_key)
+    if not path.is_file():
+        return None
+    await record_download(db, row, user, request)
+    return row, path
+
+
+async def delete_file(db: Db, *, user: User, request: Request, file_id: uuid.UUID) -> bool:
+    row = await get_file(db, file_id)
+    if row is None:
+        return False
     key = row.storage_key
     await write_activity(
         db,
@@ -129,7 +140,8 @@ async def delete_file(db: Db, *, user: User, request: Request, file_id: uuid.UUI
     )
     await db.delete(row)
     await db.commit()
-    return key
+    delete_object(key)
+    return True
 
 
 class Files:
@@ -139,11 +151,8 @@ class Files:
     async def list_in(self, folder_id: int | None) -> list[FileModel]:
         return await list_files(self.db, folder_id)
 
-    async def get(self, file_id: uuid.UUID) -> FileModel | None:
-        return await get_file(self.db, file_id)
-
-    async def record_download(self, row: FileModel, user: User, request: Request) -> None:
-        await record_download(self.db, row, user, request)
+    async def download(self, file_id: uuid.UUID, user: User, request: Request):
+        return await download(self.db, file_id, user, request)
 
     async def upload(self, **kwargs) -> FileModel:
         return await upload_file(self.db, **kwargs)
@@ -151,5 +160,5 @@ class Files:
     async def update(self, **kwargs) -> FileModel | None:
         return await update_file(self.db, **kwargs)
 
-    async def delete(self, **kwargs) -> str | None:
+    async def delete(self, **kwargs) -> bool:
         return await delete_file(self.db, **kwargs)

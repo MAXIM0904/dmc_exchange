@@ -3,7 +3,6 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from db import Db, get_db
 from db.db_models import User
 from core.security import decode_access_token
-from services.users import get_user_by_id
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -24,7 +23,7 @@ async def get_current_user(
         raise
     except Exception:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
-    user = await get_user_by_id(db, user_id)
+    user = await db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
     return user

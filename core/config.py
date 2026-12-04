@@ -23,10 +23,7 @@ class Settings(BaseSettings):
     bitrix_portal: str = Field("", alias="EXCHANGE_BITRIX_PORTAL")
     bitrix_client_id: str = Field("", alias="EXCHANGE_BITRIX_CLIENT_ID")
     bitrix_client_secret: str = Field("", alias="EXCHANGE_BITRIX_CLIENT_SECRET")
-    bitrix_redirect_uri: str = Field("", alias="EXCHANGE_BITRIX_REDIRECT_URI")
     profile_url: str = Field("", alias="EXCHANGE_PROFILE_URL")
-    # frontend_url: str = Field("", alias="EXCHANGE_FRONTEND_URL")
-
 
     files_dir: str = Field("/data/files", alias="EXCHANGE_FILES_DIR")
     max_file_size_bytes: int = Field(100 * 1024 * 1024, alias="EXCHANGE_MAX_FILE_SIZE_BYTES")

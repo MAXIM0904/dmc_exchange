@@ -28,7 +28,7 @@ async def create_news(
     is_published: bool,
 ) -> News:
     row = News(title=title, body=body, author_id=user.id, is_published=is_published)
-    db.add(row)
+    await db.add(row)
     await db.flush()
     await write_activity(
         db,

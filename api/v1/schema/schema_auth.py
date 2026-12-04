@@ -1,10 +1,6 @@
 from pydantic import BaseModel, Field
 
 
-class BitrixCompleteBody(BaseModel):
-    code: str = Field(description="Одноразовый код возврата с входа через Битрикс24")
-
-
 class RefreshBody(BaseModel):
     refresh_token: str = Field(description="Действующий refresh-токен")
 

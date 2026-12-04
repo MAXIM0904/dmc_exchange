@@ -1,7 +1,9 @@
 services:
   postgres_exchange:
-    image: postgres:13
+    image: postgres:17
     container_name: postgres_exchange
+    ports:
+      - "5435:5432"
     environment:
       POSTGRES_USER: ${EXCHANGE_POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${EXCHANGE_POSTGRES_PASSWORD}
@@ -51,8 +53,6 @@ services:
     container_name: dmc_exchange_nginx
     ports:
       - "443:443"
-    volumes:
-      - ./nginx/certs:/etc/nginx/certs:ro
     depends_on:
       - dmc_exchange
     restart: unless-stopped

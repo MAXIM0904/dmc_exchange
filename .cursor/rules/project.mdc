@@ -12,8 +12,8 @@ alwaysApply: true
 Ручка не работает с базой. В `api/v1` нет `select`, `get`, `add`, `delete`, `flush`, `commit` и `rollback`. Роутер принимает класс сервиса через `Depends()` и переводит доменное исключение в код ответа. Запросы и транзакция живут в `services` и ходят через общий класс `Db` (`db/db.py`): `get`, `scalars`, `execute`, `add`, `delete`, `flush`, `flush_or_duplicate`, `commit`, `rollback`. Новый запрос сначала ищет уже существующий метод `Db` или функцию сервиса, а не пишет сессию заново.
 
 - `summary`, `tags` и `Field(description=...)` — по-русски. `detail` у `HTTPException` — короткий английский, как в коде: `Unauthorized`, `Forbidden`, `Not found`.
-- Секреты только из `.env` через `settings`. Не коммитить `.env`, не писать в логи пароль, access, refresh и `BITRIX_WEBHOOK`.
-- Новые переменные с префиксом `EXCHANGE_`, кроме уже существующего `BITRIX_WEBHOOK`. Каждую добавить в `.env.example`.
+- Секреты только из `.env` через `settings`. Не коммитить `.env`, не писать в логи пароль, access и refresh.
+- Новые переменные с префиксом `EXCHANGE_`. Каждую добавить в `.env.example`.
 - Права только три: `perm_files_upload`, `perm_news_publish`, `perm_users_manage`. Чтение папок, файлов и новостей — любой вошедший. Запись — `require_perm`.
 - Не добавлять эндпоинт, поле или код ошибки, которых нет в задаче. Смена контракта в том же изменении обновляет `openapi.yaml` и `FRONTEND_PROMPT.md`.
 

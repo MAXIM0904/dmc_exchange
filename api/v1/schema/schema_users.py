@@ -9,7 +9,6 @@ class PermissionsBody(BaseModel):
 
 class UserPermsOut(BaseModel):
     id: int = Field(description="Идентификатор пользователя")
-    login: str = Field(description="Логин")
     perm_files_upload: bool = Field(description="Загрузка файлов и правка папок")
     perm_news_publish: bool = Field(description="Публикация новостей")
     perm_users_manage: bool = Field(description="Управление правами и журнал")
