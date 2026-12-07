@@ -12,11 +12,10 @@ alwaysApply: false
 
 - нет активного пользователя Битрикс — `PermissionError`;
 - дубль логина или имени — `DuplicateRecordError` из `db`;
-- файл больше лимита — `FileTooLarge`;
 - сбой запроса в Битрикс — `BitrixError`, в тексте нет URL и секрета.
 
 `HTTPException` уже есть в `folder_tree`. В новые функции его не копировать.
 
-Файлы: в хранилище ключ — uuid, пользователю — `basename_only`. Если запись в БД не удалась, вызвать `delete_object`. Лимит размера брать из `settings.max_file_size_bytes`. Каталог — `settings.files_dir`, не хардкод пути.
+Файлы: в хранилище ключ — uuid, пользователю — `basename_only`. Если запись в БД не удалась, вызвать `delete_object`. Каталог — `settings.files_dir`, не хардкод пути.
 
 Журнал: `write_activity` вызывает сервис. Роутер передаёт `request`. IP и User-Agent сервис сам не читает.

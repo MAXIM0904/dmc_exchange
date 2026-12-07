@@ -1,5 +1,4 @@
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
@@ -360,19 +359,6 @@ async def test_permissions_files_folders_and_news(oauth):
         assert published.status_code == 200
         visible = await http.get(f"{API}/news", headers=bearer(admin_token))
         assert [row["title"] for row in visible.json()] == ["Черновик"]
-
-        previous = settings.max_file_size_bytes
-        settings.max_file_size_bytes = 4
-        try:
-            too_big = await http.post(
-                f"{API}/files",
-                headers=bearer(user_token),
-                files={"upload": ("big.bin", b"12345", "application/octet-stream")},
-            )
-        finally:
-            settings.max_file_size_bytes = previous
-        assert too_big.status_code == 413, too_big.text
-        assert not any(path.is_file() for path in Path(settings.files_dir).rglob("*"))
 
         journal = await http.get(
             f"{API}/activity",

@@ -11,10 +11,6 @@ class AsyncChunkReader(Protocol):
     async def read(self, size: int = -1) -> bytes: ...
 
 
-class FileTooLarge(Exception):
-    pass
-
-
 def storage_path(storage_key: str) -> Path:
     return Path(settings.files_dir) / storage_key
 
@@ -24,7 +20,7 @@ def make_storage_key(file_id: uuid.UUID) -> str:
     return f"{s[:2]}/{s}"
 
 
-async def save_upload(upload: AsyncChunkReader, file_id: uuid.UUID, max_bytes: int) -> tuple[str, str, int]:
+async def save_upload(upload: AsyncChunkReader, file_id: uuid.UUID) -> tuple[str, str, int]:
     key = make_storage_key(file_id)
     path = storage_path(key)
     part = path.with_name(path.name + ".part")
@@ -38,8 +34,6 @@ async def save_upload(upload: AsyncChunkReader, file_id: uuid.UUID, max_bytes: i
                 if not chunk:
                     break
                 size += len(chunk)
-                if size > max_bytes:
-                    raise FileTooLarge
                 hasher.update(chunk)
                 out.write(chunk)
         os.replace(part, path)

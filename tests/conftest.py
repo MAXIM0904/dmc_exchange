@@ -16,7 +16,6 @@ os.environ["EXCHANGE_POSTGRES_DB"] = "dmc_exchange_test"
 os.environ["EXCHANGE_JWT_SECRET"] = "test-secret-not-production"
 os.environ["EXCHANGE_TOKEN_FERNET_KEY"] = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 os.environ["EXCHANGE_FILES_DIR"] = _FILES
-os.environ["EXCHANGE_MAX_FILE_SIZE_BYTES"] = "1048576"
 os.environ["EXCHANGE_BITRIX_PORTAL"] = "https://portal.example/oauth/token"
 os.environ["EXCHANGE_BITRIX_CLIENT_ID"] = "app.test"
 os.environ["EXCHANGE_BITRIX_CLIENT_SECRET"] = "secret-value"

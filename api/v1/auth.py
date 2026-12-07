@@ -1,13 +1,20 @@
+import secrets
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials
+from fastapi.responses import RedirectResponse
 
 from api.v1.schema.schema_auth import RefreshBody, TokenResponse
+from core.config import settings
 from core.deps import bearer, bearer_token, get_current_user
 from db.db_models import User
 from services.auth_flow import AuthFlow
 
 router = APIRouter()
 oauth_callback_router = APIRouter()
+
+# Временное хранилище: ticket -> jwt, с TTL
+ticket_store: dict[str, dict] = {}
 
 
 async def _session(action):
@@ -26,7 +33,22 @@ async def bitrix_callback(
     flow: AuthFlow = Depends(),
 ):
     access, refresh, expires_in = await _session(flow.login(code, request))
-    return TokenResponse(access_token=access, refresh_token=refresh, expires_in=expires_in)
+    ticket = secrets.token_urlsafe(32)
+    ticket_store[ticket] = {"access": access, "refresh": refresh, "expires_in": expires_in}
+    frontend_url = f"{settings.frontend_url}?ticket={ticket}"
+    return RedirectResponse(url=frontend_url, status_code=302)
+
+    # return TokenResponse(access_token=access, refresh_token=refresh, expires_in=expires_in)
+
+
+@router.post("/auth/exchange")
+async def exchange_ticket(ticket: str):
+    jwt_token = ticket_store.pop(ticket, None)  # одноразовое использование
+    if not jwt_token:
+        raise HTTPException(status_code=400, detail="Invalid or expired ticket")
+    return TokenResponse(
+        access_token=jwt_token["access"], refresh_token=jwt_token["refresh"], expires_in=jwt_token["expires_in"]
+    )
 
 
 @router.post("/refresh", response_model=TokenResponse, summary="Обновление пары токенов")

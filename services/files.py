@@ -42,12 +42,11 @@ async def upload_file(
     upload: UploadFile,
     display_name: str,
     folder_id: int | None,
-    max_bytes: int,
 ) -> FileModel:
     if folder_id is not None:
         await require_folder(db, folder_id)
     file_id = uuid.uuid4()
-    storage_key, sha256, size = await save_upload(upload, file_id, max_bytes)
+    storage_key, sha256, size = await save_upload(upload, file_id)
     row = FileModel(
         id=file_id,
         folder_id=folder_id,

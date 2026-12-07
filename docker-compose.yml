@@ -1,23 +1,23 @@
 services:
-  postgres_exchange:
-    image: postgres:17
-    container_name: postgres_exchange
-    ports:
-      - "5435:5432"
-    environment:
-      POSTGRES_USER: ${EXCHANGE_POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${EXCHANGE_POSTGRES_PASSWORD}
-      POSTGRES_DB: ${EXCHANGE_POSTGRES_DB:-dmc_exchange}
-    volumes:
-      - exchange_pg_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${EXCHANGE_POSTGRES_USER:-postgres} -d ${EXCHANGE_POSTGRES_DB:-dmc_exchange}"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
-    restart: unless-stopped
-    networks:
-      - backend
+#  postgres_exchange:
+#    image: postgres:17
+#    container_name: postgres_exchange
+#    ports:
+#      - "127.0.0.1:5435:5432"
+#    environment:
+#      POSTGRES_USER: ${EXCHANGE_POSTGRES_USER:-postgres}
+#      POSTGRES_PASSWORD: ${EXCHANGE_POSTGRES_PASSWORD}
+#      POSTGRES_DB: ${EXCHANGE_POSTGRES_DB:-dmc_exchange}
+#    volumes:
+#      - exchange_pg_data:/var/lib/postgresql/data
+#    healthcheck:
+#      test: ["CMD-SHELL", "pg_isready -U ${EXCHANGE_POSTGRES_USER:-postgres} -d ${EXCHANGE_POSTGRES_DB:-dmc_exchange}"]
+#      interval: 5s
+#      timeout: 5s
+#      retries: 20
+#    restart: unless-stopped
+#    networks:
+#      - backend
 
   dmc_exchange:
     build:
@@ -36,9 +36,9 @@ services:
     command: >
       sh -c "alembic upgrade head &&
       uvicorn main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=*"
-    depends_on:
-      postgres_exchange:
-        condition: service_healthy
+#    depends_on:
+#      postgres_exchange:
+#        condition: service_healthy
     expose:
       - "8000"
     restart: unless-stopped

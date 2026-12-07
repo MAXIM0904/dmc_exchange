@@ -4,11 +4,10 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Reques
 from fastapi.responses import FileResponse
 
 from api.v1.schema.schema_files import FileOut, FilePatch
-from core.config import settings
 from core.deps import get_current_user, require_perm
 from db import DuplicateRecordError
 from db.db_models import User
-from services.file_storage import FileTooLarge, basename_only
+from services.file_storage import basename_only
 from services.files import Files
 
 router = APIRouter()
@@ -55,10 +54,7 @@ async def upload_file(
             upload=upload,
             display_name=display_name,
             folder_id=folder_id,
-            max_bytes=settings.max_file_size_bytes,
         )
-    except FileTooLarge:
-        raise HTTPException(status_code=413, detail="File too large")
     except DuplicateRecordError:
         raise HTTPException(status_code=409, detail="File exists")
 

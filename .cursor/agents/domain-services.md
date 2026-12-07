@@ -13,7 +13,6 @@ model: inherit
 
 - неактивный пользователь Битрикс — `PermissionError`;
 - дубль — `DuplicateRecordError` из `db`;
-- файл больше лимита — `FileTooLarge`, лимит `settings.max_file_size_bytes`;
 - сбой запроса в Битрикс — `BitrixError`, в тексте нет URL и секрета.
 
 `HTTPException` уже стоит в `folder_tree`. В новый код его не переноси.
