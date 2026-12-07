@@ -22,7 +22,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(router_v1, prefix="/exchange/api/v1")
+app.include_router(router_v1, prefix="/api/v1")
 app.include_router(oauth_callback_router, prefix="/oauth", tags=["Авторизация через битрикс"])
 
 
@@ -32,7 +32,7 @@ async def bitrix_unavailable(_request: Request, _exc: BitrixError) -> JSONRespon
     return JSONResponse(status_code=503, content={"detail": "Bitrix unavailable"})
 
 
-@app.get("/exchange/health", summary="Проверка доступности сервиса")
+@app.get("/health", summary="Проверка доступности сервиса")
 async def health():
     return {"status": "ok"}
 

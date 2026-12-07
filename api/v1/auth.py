@@ -41,7 +41,7 @@ async def bitrix_callback(
     # return TokenResponse(access_token=access, refresh_token=refresh, expires_in=expires_in)
 
 
-@router.post("/auth/exchange")
+@router.post("/exchange")
 async def exchange_ticket(ticket: str):
     jwt_token = ticket_store.pop(ticket, None)  # одноразовое использование
     if not jwt_token:
